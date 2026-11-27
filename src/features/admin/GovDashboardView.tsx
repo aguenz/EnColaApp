@@ -1316,8 +1316,8 @@ export const GovDashboardView: React.FC<GovDashboardViewProps> = ({
                 className="pointer-events-none absolute -top-20 -right-20 w-56 h-56 rounded-full bg-cyan-500/[0.08] dark:bg-cyan-400/[0.08] blur-3xl"
               />
               <div className="relative space-y-4">
-                <div className="flex items-start gap-3">
-                  <span className="w-10 h-10 rounded-xl bg-gradient-to-br from-cyan-500/15 to-emerald-500/15 dark:from-cyan-400/20 dark:to-emerald-400/15 border border-cyan-500/30 dark:border-cyan-400/30 flex items-center justify-center shrink-0 mt-0.5 shadow-sm shadow-cyan-900/10 dark:shadow-cyan-950/40">
+                <div className="-mx-4 -mt-4 sm:-mx-5 sm:-mt-5 px-4 sm:px-5 py-4 bg-gradient-to-r from-cyan-50 via-teal-50/90 to-emerald-50/80 dark:from-[#0D3244] dark:via-[#113C4E] dark:to-[#0D363B] border-b border-cyan-500/25 dark:border-cyan-400/25 flex items-start gap-3">
+                  <span className="w-10 h-10 rounded-xl bg-white/80 dark:bg-cyan-950/70 border border-cyan-500/35 dark:border-cyan-300/35 flex items-center justify-center shrink-0 mt-0.5 shadow-sm shadow-cyan-900/10 dark:shadow-black/30">
                     <Radar className="w-5 h-5 text-cyan-600 dark:text-cyan-300" />
                   </span>
                   <div className="min-w-0">
@@ -1327,13 +1327,13 @@ export const GovDashboardView: React.FC<GovDashboardViewProps> = ({
                         y Medidas Sugeridas
                       </span>
                     </h2>
-                    <p className="text-xs sm:text-[13px] text-slate-600 dark:text-slate-300 mt-1">
+                    <p className="text-xs sm:text-[13px] text-slate-700 dark:text-cyan-100/80 mt-1">
                       Recomendaciones coordinadas para Camioneticas, Metro y Metrobús
                     </p>
                   </div>
                 </div>
 
-                <div className="divide-y divide-slate-200/80 dark:divide-white/[0.08] border-t border-slate-200/80 dark:border-white/[0.08]">
+                <div className="divide-y divide-slate-200/80 dark:divide-white/[0.08]">
                   <AnimatePresence initial={false}>
                     {recommendations.map((rec, idx) => {
                       const isApplied = appliedMeasures.includes(rec.id);
