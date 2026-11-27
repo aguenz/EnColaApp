@@ -2,6 +2,7 @@ import {useCallback, useEffect, useMemo, useState} from 'react';
 import {APIProvider} from '@vis.gl/react-google-maps';
 import {AnimatePresence, motion} from 'motion/react';
 import {
+  ArrowLeft,
   ArrowRight,
   Bus,
   CheckCircle2,
@@ -15,6 +16,7 @@ import {
   QrCode,
   Radio,
   ShoppingBag,
+  TrainFront,
   User,
   Users,
 } from 'lucide-react';
@@ -32,7 +34,7 @@ import {AnimatedTicketModal} from './features/merchants/AnimatedTicketModal';
 import {MerchantsSheet} from './features/merchants/MerchantsSheet';
 import {FareCalculatorModal} from './features/passenger/FareCalculatorModal';
 import {
-  estimateUnitEtaMin,
+  getTop3Arrivals,
   PassengerRouteSheet,
 } from './features/passenger/PassengerRouteSheet';
 import {UnitQrScannerModal} from './features/passenger/UnitQrScannerModal';
@@ -45,13 +47,24 @@ import {
   INITIAL_ROAD_ALERTS,
   INITIAL_STOPS,
   INITIAL_UNITS,
+  METRO_LINE_1_ROUTE,
+  METROBUS_221_ROUTE,
+  TRANSIT_ROUTE_POLYLINES,
 } from './lib/caracasData';
-import {generateVoucherCode, interpolateAlongRoute} from './lib/geo';
+import {
+  formatDistanceMeters,
+  generateVoucherCode,
+  getStopProgressOnPolyline,
+  interpolateAlongRouteWithHeading,
+} from './lib/geo';
 import {supabase} from './lib/supabase';
 import type {
   ActiveUnit,
+  Coordinates,
   FleetIncident,
   FleetIncidentType,
+  MapRouteFilter,
+  MapTransportFilter,
   Merchant,
   OccupancyStatus,
   PassengerTab,
@@ -59,6 +72,7 @@ import type {
   RoadAlert,
   RoadAlertType,
   TransitNotification,
+  TransitRouteId,
   TransitStop,
   UserProfile,
   UserRole,
@@ -71,6 +85,37 @@ const ROUTE_MAX_INDEX = AV_FRANCISCO_DE_MIRANDA_ROUTE.length - 1;
 const EASE: [number, number, number, number] = [0.16, 1, 0.3, 1];
 const CAMILA_AVATAR_URL = camilaAvatar;
 const ROBERTO_AVATAR_URL = robertoAvatar;
+
+const DEFAULT_ORIGIN_STOP: TransitStop =
+  INITIAL_STOPS.find((s) => s.id === 'stop-chacaito') ?? INITIAL_STOPS[0]!;
+const DEFAULT_DEST_STOP: TransitStop =
+  INITIAL_STOPS.find((s) => s.id === 'stop-los-cortijos') ??
+  INITIAL_STOPS[INITIAL_STOPS.length - 1]!;
+const DEFAULT_DRIVER_UNIT: ActiveUnit =
+  INITIAL_UNITS.find((u) => u.transportType !== 'metro') ?? INITIAL_UNITS[0]!;
+
+// Precompute normalized route progress of each stop on every transit route
+// so the live GPS telemetry simulator triggers accurate dwell pauses at stations/stops.
+const ROUTE_STOP_PROGRESS_MAP: Record<
+  TransitRouteId,
+  Array<{id: string; name: string; progress: number}>
+> = (Object.keys(TRANSIT_ROUTE_POLYLINES) as TransitRouteId[]).reduce(
+  (acc, routeId) => {
+    const polyline = TRANSIT_ROUTE_POLYLINES[routeId];
+    acc[routeId] = INITIAL_STOPS.filter((s) => s.routeIds.includes(routeId))
+      .map((stop) => ({
+        id: stop.id,
+        name: stop.name,
+        progress: getStopProgressOnPolyline(stop, polyline),
+      }))
+      .sort((a, b) => a.progress - b.progress);
+    return acc;
+  },
+  {} as Record<
+    TransitRouteId,
+    Array<{id: string; name: string; progress: number}>
+  >
+);
 
 const GOOGLE_MAPS_API_KEY =
   (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined) ?? '';
@@ -151,11 +196,21 @@ export default function App() {
     useState<number>(28);
 
   // Journey Selection State
-  const [originStopId, setOriginStopId] = useState<string>(INITIAL_STOPS[1].id);
+  const [originStopId, setOriginStopId] = useState<string>(
+    DEFAULT_ORIGIN_STOP.id
+  );
   const [destinationStopId, setDestinationStopId] = useState<string>(
-    INITIAL_STOPS[5].id
+    DEFAULT_DEST_STOP.id
   );
   const [driverDirection, setDriverDirection] = useState<1 | -1>(1);
+
+  // Quick Map Filters, Manual Pin Simulation & Live GPS Telemetry Controls
+  const [transportFilter, setTransportFilter] =
+    useState<MapTransportFilter>('all');
+  const [routeFilter, setRouteFilter] = useState<MapRouteFilter>('all');
+  const [isMapPinMode, setIsMapPinMode] = useState<boolean>(false);
+  const [telemetryPaused, setTelemetryPaused] = useState<boolean>(false);
+  const [telemetrySpeed, setTelemetrySpeed] = useState<1 | 2 | 4>(1);
 
   const [focusTarget, setFocusTarget] = useState<{
     lat: number;
@@ -235,50 +290,142 @@ export default function App() {
     };
   }, []);
 
-  // Fluid Real-Time Simulation of Camionetas & Metrobús along Av. Francisco de Miranda
+  // Active Live GPS Telemetry Emulator: Metro L1 Trains + Surface Camionetas & Metrobús
+  // Includes variable speeds per route, heading bearings, and realistic station/stop dwell pauses.
   useEffect(() => {
-    if (!profile) return;
+    if (!profile || telemetryPaused) return;
 
+    const intervalMs = Math.max(260, Math.round(1100 / telemetrySpeed));
     const timer = window.setInterval(() => {
       setUnits((prevUnits) =>
-        prevUnits.map((unit) => {
+        prevUnits.map((unit, unitIndex) => {
           if (!unit.isActive) return unit;
 
-          const step = unit.transportType === 'metrobus' ? 0.01 : 0.013;
-          let nextProgress = unit.routeProgress + step * unit.direction;
+          const polyline = TRANSIT_ROUTE_POLYLINES[unit.routeId];
+          const routeStops = ROUTE_STOP_PROGRESS_MAP[unit.routeId] ?? [];
+
+          // Dwell pause at station/stop before resuming route
+          if ((unit.dwellTicksRemaining ?? 0) > 0) {
+            const nextDwell = (unit.dwellTicksRemaining ?? 1) - 1;
+            if (nextDwell > 0) {
+              return {
+                ...unit,
+                speedKmh: 0,
+                dwellTicksRemaining: nextDwell,
+              };
+            }
+            const resumeSpeed =
+              unit.baseSpeedKmh ??
+              (unit.transportType === 'metro'
+                ? 44
+                : unit.transportType === 'metrobus'
+                  ? 22
+                  : 26);
+            return {
+              ...unit,
+              speedKmh: resumeSpeed,
+              dwellTicksRemaining: 0,
+              stoppedAtStopName: null,
+            };
+          }
+
+          // Variable movement step & realistic speed modulation per vehicle type
+          const wave = Math.sin(unit.routeProgress * 14 + unitIndex * 1.7);
+          const baseStep =
+            unit.transportType === 'metro'
+              ? 0.0155
+              : unit.transportType === 'metrobus'
+                ? 0.0095
+                : 0.0118;
+          const step = baseStep * (1 + wave * 0.14);
+
+          const prevProgress = unit.routeProgress;
+          let nextProgress = prevProgress + step * unit.direction;
           let nextDirection = unit.direction;
+          let nextLastVisited = unit.lastVisitedStopId ?? null;
 
           if (nextProgress >= 1) {
             nextProgress = 1;
             nextDirection = -1;
+            nextLastVisited = null;
           } else if (nextProgress <= 0) {
             nextProgress = 0;
             nextDirection = 1;
+            nextLastVisited = null;
           }
 
-          const coords = interpolateAlongRoute(
-            AV_FRANCISCO_DE_MIRANDA_ROUTE,
-            nextProgress
+          // Detect arrival at a station/stop along this route to trigger a brief dwell pause
+          const reachedStop = routeStops.find((st) => {
+            if (st.id === nextLastVisited) return false;
+            if (unit.direction === 1) {
+              return (
+                st.progress >= prevProgress - 0.002 &&
+                st.progress <= nextProgress + 0.004
+              );
+            }
+            return (
+              st.progress <= prevProgress + 0.002 &&
+              st.progress >= nextProgress - 0.004
+            );
+          });
+
+          if (reachedStop) {
+            const snapped = interpolateAlongRouteWithHeading(
+              polyline,
+              reachedStop.progress,
+              nextDirection
+            );
+            return {
+              ...unit,
+              lat: snapped.lat,
+              lng: snapped.lng,
+              headingDeg: snapped.headingDeg,
+              direction: nextDirection,
+              routeProgress: reachedStop.progress,
+              speedKmh: 0,
+              dwellTicksRemaining: unit.transportType === 'metro' ? 3 : 2,
+              stoppedAtStopName: reachedStop.name,
+              lastVisitedStopId: reachedStop.id,
+            };
+          }
+
+          const {lat, lng, headingDeg} = interpolateAlongRouteWithHeading(
+            polyline,
+            nextProgress,
+            nextDirection
           );
-          const jitterSpeed =
-            unit.transportType === 'metrobus'
-              ? 22 + Math.round(Math.sin(nextProgress * 12) * 4)
-              : 24 + Math.round(Math.cos(nextProgress * 10) * 6);
+
+          const baseSpeed =
+            unit.baseSpeedKmh ??
+            (unit.transportType === 'metro'
+              ? 45
+              : unit.transportType === 'metrobus'
+                ? 22
+                : 25);
+          const speedJitter =
+            unit.transportType === 'metro'
+              ? Math.round(wave * 6)
+              : Math.round(wave * 5);
+          const minSpeed = unit.transportType === 'metro' ? 34 : 15;
 
           return {
             ...unit,
-            lat: coords.lat,
-            lng: coords.lng,
+            lat,
+            lng,
+            headingDeg,
             direction: nextDirection,
             routeProgress: nextProgress,
-            speedKmh: Math.max(14, jitterSpeed),
+            speedKmh: Math.max(minSpeed, baseSpeed + speedJitter),
+            dwellTicksRemaining: 0,
+            stoppedAtStopName: null,
+            lastVisitedStopId: nextLastVisited,
           };
         })
       );
-    }, 1200);
+    }, intervalMs);
 
     return () => window.clearInterval(timer);
-  }, [profile]);
+  }, [profile, telemetryPaused, telemetrySpeed]);
 
   // Proof of Transit callbacks
   const handlePointsPendingAdded = useCallback(
@@ -333,46 +480,118 @@ export default function App() {
 
   // Resolve origin, destination & driver next stop
   const originStop = useMemo(
-    () => stops.find((s) => s.id === originStopId) ?? stops[1],
+    () => stops.find((s) => s.id === originStopId) ?? DEFAULT_ORIGIN_STOP,
     [stops, originStopId]
   );
 
-  const destinationStop = useMemo(() => {
+  const destinationStop = useMemo<TransitStop>(() => {
     const found = stops.find((s) => s.id === destinationStopId);
     if (found && found.id !== originStop.id) return found;
-    return stops.find((s) => s.id !== originStop.id) ?? stops[stops.length - 1];
+    return (
+      stops.find((s) => s.id !== originStop.id) ??
+      stops[stops.length - 1] ??
+      DEFAULT_DEST_STOP
+    );
   }, [stops, destinationStopId, originStop.id]);
 
-  const driverNextStop = useMemo(() => {
+  const driverNextStop = useMemo<TransitStop>(() => {
     const idx = stops.findIndex((s) => s.id === originStop.id);
     if (driverDirection === 1) {
       return (
-        stops[Math.min(stops.length - 1, idx + 1)] ?? stops[stops.length - 1]
+        stops[Math.min(stops.length - 1, idx + 1)] ??
+        stops[stops.length - 1] ??
+        DEFAULT_DEST_STOP
       );
     }
-    return stops[Math.max(0, idx - 1)] ?? stops[0];
+    return stops[Math.max(0, idx - 1)] ?? stops[0] ?? DEFAULT_ORIGIN_STOP;
   }, [stops, originStop.id, driverDirection]);
 
-  // Closest active unit to originStop (for compact Bottom Sheet)
-  const closestUnit = useMemo(() => {
-    const active = units.filter((u) => u.isActive);
-    if (active.length === 0) return null;
-    return [...active].sort(
-      (a, b) =>
-        estimateUnitEtaMin(a, originStop) - estimateUnitEtaMin(b, originStop)
-    )[0];
-  }, [units, originStop]);
+  // Dynamic Next 3 Approaching Units (recalculated live on every telemetry tick)
+  const nextThreeArrivals = useMemo(
+    () => getTop3Arrivals(units, originStop, transportFilter, routeFilter),
+    [units, originStop, transportFilter, routeFilter]
+  );
+
+  const closestArrival = nextThreeArrivals[0] ?? null;
+  const closestUnit = closestArrival?.unit ?? null;
 
   // Highlighted route segment on Google Maps
   const highlightedSegment = useMemo<[number, number][] | undefined>(() => {
     if (!profile) return undefined;
     const targetEndStop =
       profile.role === 'driver' ? driverNextStop : destinationStop;
+
+    if (transportFilter === 'metro' || routeFilter === 'metro-l1') {
+      const startIdx = Math.min(
+        originStop.metroRouteIndex ?? originStop.routeIndex,
+        targetEndStop.metroRouteIndex ?? targetEndStop.routeIndex
+      );
+      const endIdx = Math.max(
+        originStop.metroRouteIndex ?? originStop.routeIndex,
+        targetEndStop.metroRouteIndex ?? targetEndStop.routeIndex
+      );
+      if (startIdx === endIdx) return undefined;
+      return METRO_LINE_1_ROUTE.slice(
+        Math.max(0, startIdx),
+        Math.min(METRO_LINE_1_ROUTE.length, endIdx + 1)
+      );
+    }
+
+    if (routeFilter === 'surface-metrobus-221') {
+      const maxIdx = METROBUS_221_ROUTE.length - 1;
+      const startIdx = Math.min(
+        maxIdx,
+        Math.min(originStop.routeIndex, targetEndStop.routeIndex)
+      );
+      const endIdx = Math.min(
+        maxIdx,
+        Math.max(originStop.routeIndex, targetEndStop.routeIndex)
+      );
+      if (startIdx === endIdx) return undefined;
+      return METROBUS_221_ROUTE.slice(startIdx, endIdx + 1);
+    }
+
     const startIdx = Math.min(originStop.routeIndex, targetEndStop.routeIndex);
     const endIdx = Math.max(originStop.routeIndex, targetEndStop.routeIndex);
     if (startIdx === endIdx) return undefined;
     return AV_FRANCISCO_DE_MIRANDA_ROUTE.slice(startIdx, endIdx + 1);
-  }, [profile, originStop, destinationStop, driverNextStop]);
+  }, [
+    profile,
+    originStop,
+    destinationStop,
+    driverNextStop,
+    transportFilter,
+    routeFilter,
+  ]);
+
+  // Simulate user location by clicking anywhere on the map + Haversine nearest stop
+  const handleMapClickSimulateLocation = useCallback(
+    (coords: Coordinates) => {
+      const result = proof.setManualUserCoords(coords);
+      setOriginStopId(result.nearestStop.id);
+      setIsMapPinMode(false);
+      showToast(
+        'emerald',
+        `Más cercana: ${result.nearestStop.name}`,
+        `Distancia Haversine: ${formatDistanceMeters(result.distanceMeters)} · ETAs actualizados.`
+      );
+    },
+    [proof, showToast]
+  );
+
+  const handleEnableLiveGps = useCallback(() => {
+    proof.enableLiveGps();
+    setIsMapPinMode(false);
+    showToast(
+      'blue',
+      'GPS en vivo solicitado',
+      'Buscando tu ubicación real para calcular la parada más cercana.'
+    );
+  }, [proof, showToast]);
+
+  const handleCycleTelemetrySpeed = useCallback(() => {
+    setTelemetrySpeed((prev) => (prev === 1 ? 2 : prev === 2 ? 4 : 1));
+  }, []);
 
   // 1-Tap Auth Handlers -> Enter Live Full-Height Map Immediately
   const handleStartDemoPassenger = () => {
@@ -388,9 +607,16 @@ export default function App() {
       pendingPoints: 0,
       isDemo: true,
     });
-    const startStop = stops[1];
+    const startStop: TransitStop =
+      stops.find((s) => s.id === DEFAULT_ORIGIN_STOP.id) ??
+      stops[0] ??
+      DEFAULT_ORIGIN_STOP;
+    const destStop: TransitStop =
+      stops.find((s) => s.id === DEFAULT_DEST_STOP.id) ??
+      stops[stops.length - 1] ??
+      DEFAULT_DEST_STOP;
     setOriginStopId(startStop.id);
-    setDestinationStopId(stops[5].id);
+    setDestinationStopId(destStop.id);
     proof.simulateAtStop(startStop);
     setActiveTab('route');
     setSheetExpanded(false);
@@ -416,7 +642,10 @@ export default function App() {
       pendingPoints: 0,
       isDemo: true,
     });
-    const startStop = stops[1];
+    const startStop: TransitStop =
+      stops.find((s) => s.id === DEFAULT_ORIGIN_STOP.id) ??
+      stops[0] ??
+      DEFAULT_ORIGIN_STOP;
     setOriginStopId(startStop.id);
     setDriverDirection(1);
     setUnits((prev) =>
@@ -469,7 +698,14 @@ export default function App() {
       .slice(0, 2)
       .map((w) => w[0]?.toUpperCase() ?? '')
       .join('');
-    const startStop = stops[1];
+    const startStop: TransitStop =
+      stops.find((s) => s.id === DEFAULT_ORIGIN_STOP.id) ??
+      stops[0] ??
+      DEFAULT_ORIGIN_STOP;
+    const destStop: TransitStop =
+      stops.find((s) => s.id === DEFAULT_DEST_STOP.id) ??
+      stops[stops.length - 1] ??
+      DEFAULT_DEST_STOP;
     setProfile({
       id: `direct-${Date.now()}`,
       email: identifier,
@@ -484,7 +720,7 @@ export default function App() {
     });
     setOriginStopId(startStop.id);
     if (role === 'passenger') {
-      setDestinationStopId(stops[5].id);
+      setDestinationStopId(destStop.id);
       proof.simulateAtStop(startStop);
     } else {
       setDriverDirection(1);
@@ -522,11 +758,17 @@ export default function App() {
         unitCode: normalized,
         plate: 'VE-204-CCS',
         driverName: profile?.fullName ?? 'Conductor EnCola',
-        routeName: 'Corredor Miranda · Plz. Vzla ↔ Petare',
+        routeId: 'surface-miranda',
+        routeName: 'Corredor Av. Francisco de Miranda',
         transportType: 'camioneta',
         lat: originStop.lat,
         lng: originStop.lng,
         speedKmh: 24,
+        baseSpeedKmh: 24,
+        headingDeg: driverDirection === 1 ? 90 : 270,
+        dwellTicksRemaining: 0,
+        stoppedAtStopName: null,
+        lastVisitedStopId: null,
         occupancy: 'libre',
         isActive: true,
         direction: driverDirection,
@@ -617,13 +859,19 @@ export default function App() {
     setIsStopMenuOpen(false);
   };
 
-  // Driver Unit & Controls
-  const driverUnit = useMemo(() => {
+  // Driver Unit & Controls (always prefers surface vehicle)
+  const driverUnit = useMemo<ActiveUnit>(() => {
     const code = profile?.unitCode ?? 'UNIDAD-01';
     return (
-      units.find((u) => u.isUserDriverUnit) ??
-      units.find((u) => u.unitCode.toUpperCase() === code.toUpperCase()) ??
-      units[0]
+      units.find((u) => u.isUserDriverUnit && u.transportType !== 'metro') ??
+      units.find(
+        (u) =>
+          u.unitCode.toUpperCase() === code.toUpperCase() &&
+          u.transportType !== 'metro'
+      ) ??
+      units.find((u) => u.transportType !== 'metro') ??
+      units[0] ??
+      DEFAULT_DRIVER_UNIT
     );
   }, [units, profile?.unitCode]);
 
@@ -1146,9 +1394,7 @@ export default function App() {
   const latestActiveTicket =
     redemptions.find((t) => t.expiresAt > Date.now()) ?? null;
 
-  const closestEta = closestUnit
-    ? estimateUnitEtaMin(closestUnit, originStop)
-    : 5;
+  const closestEta = closestArrival ? closestArrival.etaMinutes : 5;
   const closestOcc = closestUnit
     ? getCompactOccupancyMeta(closestUnit.occupancy)
     : null;
@@ -1404,23 +1650,44 @@ export default function App() {
                   units={units}
                   merchants={merchants}
                   userCoords={proof.userCoords}
+                  nearestStop={proof.nearestStop}
+                  distanceToNearestStopM={proof.distanceToNearestStopM}
                   selectedStopId={originStop.id}
                   focusTarget={focusTarget}
                   highlightedSegment={highlightedSegment}
                   showDemandHeatmap={isDriver}
                   confirmedPoints={profile.confirmedPoints}
-              onSelectStop={(stop) => {
-                handleSelectCurrentStop(stop);
-              }}
-              onSimulateAtStop={(stop) => {
-                handleSelectCurrentStop(stop);
-                showToast('blue', `Parada: ${stop.name}`, 'Ubicación actualizada.');
-              }}
-              onRedeemMerchantFromMap={(merchant) => {
-                void handleRedeemMerchant(merchant);
-              }}
-            />
-          </div>
+                  transportFilter={transportFilter}
+                  routeFilter={routeFilter}
+                  isMapPinMode={isMapPinMode}
+                  gpsMode={proof.gpsMode}
+                  telemetryPaused={telemetryPaused}
+                  telemetrySpeed={telemetrySpeed}
+                  onChangeTransportFilter={setTransportFilter}
+                  onChangeRouteFilter={setRouteFilter}
+                  onToggleMapPinMode={() => setIsMapPinMode((prev) => !prev)}
+                  onMapClickSimulateLocation={handleMapClickSimulateLocation}
+                  onEnableLiveGps={handleEnableLiveGps}
+                  onToggleTelemetryPause={() =>
+                    setTelemetryPaused((prev) => !prev)
+                  }
+                  onCycleTelemetrySpeed={handleCycleTelemetrySpeed}
+                  onSelectStop={(stop) => {
+                    handleSelectCurrentStop(stop);
+                  }}
+                  onSimulateAtStop={(stop) => {
+                    handleSelectCurrentStop(stop);
+                    showToast(
+                      'blue',
+                      `Parada: ${stop.name}`,
+                      'Ubicación actualizada.'
+                    );
+                  }}
+                  onRedeemMerchantFromMap={(merchant) => {
+                    void handleRedeemMerchant(merchant);
+                  }}
+                />
+              </div>
 
           {/* TOP-LEFT FLOATING STOP SELECTOR PILL (Change stop in 1 tap or tap any stop on the map) */}
           {activeTab === 'route' && (
@@ -1520,13 +1787,23 @@ export default function App() {
             </div>
           )}
 
-          {/* COLLAPSIBLE BOTTOM SHEET (Compact by default so map breathes; expands smoothly on tap or ^ arrow) */}
+          {/* COLLAPSIBLE BOTTOM SHEET (Compact by default so map breathes; expands to full height when opened) */}
           {activeTab === 'route' && (
-            <div className="absolute bottom-0 inset-x-0 lg:left-4 lg:right-auto lg:bottom-4 lg:w-[420px] z-30 pointer-events-none">
+            <div
+              className={`absolute inset-x-0 bottom-0 lg:left-4 lg:right-auto lg:w-[440px] z-30 pointer-events-none flex flex-col justify-end transition-[top,bottom] duration-300 ${
+                sheetExpanded
+                  ? 'top-0 lg:top-3.5 lg:bottom-3.5'
+                  : 'lg:bottom-4'
+              }`}
+            >
               <motion.section
                 layout
                 transition={{type: 'spring', stiffness: 360, damping: 34}}
-                className="pointer-events-auto bg-white/95 dark:bg-[#0C1017]/95 backdrop-blur-xl border-t lg:border border-slate-200 dark:border-white/[0.1] rounded-t-3xl lg:rounded-3xl shadow-[0_-12px_36px_rgba(15,23,42,0.14)] dark:shadow-[0_-12px_40px_rgba(0,0,0,0.55)] overflow-hidden flex flex-col max-h-[76vh]"
+                className={`pointer-events-auto bg-white/98 dark:bg-[#0C1017]/98 backdrop-blur-xl border-slate-200 dark:border-white/[0.1] shadow-[0_-12px_36px_rgba(15,23,42,0.14)] dark:shadow-[0_-12px_40px_rgba(0,0,0,0.55)] overflow-hidden flex flex-col ${
+                  sheetExpanded
+                    ? 'h-full border-t-0 lg:border rounded-none lg:rounded-3xl'
+                    : 'border-t lg:border rounded-t-3xl lg:rounded-3xl'
+                }`}
               >
                 {/* Compact Header Bar — Always Visible & Clickable to Expand/Collapse */}
                 <div className="px-4 pt-2.5 pb-3.5 shrink-0">
@@ -1546,71 +1823,164 @@ export default function App() {
 
                   <div className="flex items-center justify-between gap-2.5">
                     {!isDriver ? (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => setSheetExpanded((prev) => !prev)}
-                          className="flex-1 min-w-0 text-left"
-                        >
-                          <div className="flex items-center gap-1.5">
-                            <span className="font-display text-sm font-bold text-slate-900 dark:text-white truncate">
-                              {originStop.name}
-                            </span>
-                            {originStop.metroStatus !== 'cerrado' && (
-                              <span className="px-1.5 py-0.5 rounded-full bg-orange-500/15 text-orange-700 dark:text-orange-300 text-[10px] font-bold shrink-0">
-                                Metro
+                      <div className="w-full space-y-2.5">
+                        <div className="flex items-center justify-between gap-2.5">
+                          <button
+                            type="button"
+                            onClick={() => setSheetExpanded((prev) => !prev)}
+                            className="flex-1 min-w-0 text-left"
+                          >
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-display text-sm font-bold text-slate-900 dark:text-white truncate">
+                                {originStop.name}
                               </span>
-                            )}
-                          </div>
-                          {closestUnit && closestOcc ? (
-                            <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                              <span className="font-mono-tabular text-amber-600 dark:text-amber-300 font-semibold">
-                                {originStop.waitingCount} en cola
-                              </span>{' '}
-                              ·{' '}
-                              {closestUnit.transportType === 'metrobus'
-                                ? 'Metrobús'
-                                : 'Camionetica'}{' '}
-                              <span className={closestOcc.colorClass}>
-                                {closestOcc.label}
-                              </span>
-                            </p>
-                          ) : (
-                            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                              {originStop.waitingCount} en cola · Toca para ver
-                              unidades
-                            </p>
-                          )}
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => setSheetExpanded((prev) => !prev)}
-                          aria-expanded={sheetExpanded}
-                          aria-label={
-                            sheetExpanded
-                              ? 'Contraer tarjeta inferior'
-                              : 'Expandir tarjeta inferior'
-                          }
-                          className="flex items-center gap-2.5 shrink-0"
-                        >
-                          <div className="text-right">
-                            <span className="font-mono-tabular text-lg font-bold text-emerald-600 dark:text-emerald-400 leading-none block">
-                              {closestEta} min
-                            </span>
-                            <span className="text-[10px] text-slate-500 dark:text-slate-400">
-                              más próxima
-                            </span>
-                          </div>
-                          <span className="w-8 h-8 rounded-full bg-slate-100 dark:bg-white/[0.07] border border-slate-200 dark:border-white/[0.08] flex items-center justify-center text-slate-700 dark:text-slate-200">
-                            {sheetExpanded ? (
-                              <ChevronDown className="w-4 h-4" />
+                              {originStop.metroStatus !== 'cerrado' && (
+                                <span className="px-1.5 py-0.5 rounded-full bg-orange-500/15 text-orange-700 dark:text-orange-300 text-[10px] font-bold shrink-0">
+                                  Metro L1
+                                </span>
+                              )}
+                              {proof.nearestStop?.id === originStop.id && (
+                                <span className="px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-mono-tabular text-[10px] font-bold shrink-0">
+                                  {formatDistanceMeters(
+                                    proof.distanceToNearestStopM
+                                  )}
+                                </span>
+                              )}
+                            </div>
+                            {closestUnit && closestOcc ? (
+                              <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                                <span className="font-mono-tabular text-amber-600 dark:text-amber-300 font-semibold">
+                                  {originStop.waitingCount} en cola
+                                </span>{' '}
+                                ·{' '}
+                                {closestUnit.transportType === 'metro'
+                                  ? 'Metro L1'
+                                  : closestUnit.transportType === 'metrobus'
+                                    ? 'Metrobús'
+                                    : 'Camionetica'}{' '}
+                                <span className={closestOcc.colorClass}>
+                                  {closestOcc.label}
+                                </span>
+                              </p>
                             ) : (
-                              <ChevronUp className="w-4 h-4" />
+                              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                                {originStop.waitingCount} en cola · Toca para
+                                ver unidades
+                              </p>
                             )}
-                          </span>
-                        </button>
-                      </>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setSheetExpanded((prev) => !prev)}
+                            aria-expanded={sheetExpanded}
+                            aria-label={
+                              sheetExpanded
+                                ? 'Contraer tarjeta inferior'
+                                : 'Expandir tarjeta inferior'
+                            }
+                            className="flex items-center gap-2.5 shrink-0"
+                          >
+                            <div className="text-right">
+                              <span className="font-mono-tabular text-lg font-bold text-emerald-600 dark:text-emerald-400 leading-none block">
+                                {closestArrival?.isStoppedAtThisStop
+                                  ? 'En parada'
+                                  : closestArrival?.isArrivingNow
+                                    ? 'Llegando'
+                                    : `${closestEta} min`}
+                              </span>
+                              <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                                próxima unidad
+                              </span>
+                            </div>
+                            <span className="w-8 h-8 rounded-full bg-slate-100 dark:bg-white/[0.07] border border-slate-200 dark:border-white/[0.08] flex items-center justify-center text-slate-700 dark:text-slate-200">
+                              {sheetExpanded ? (
+                                <ChevronDown className="w-4 h-4" />
+                              ) : (
+                                <ChevronUp className="w-4 h-4" />
+                              )}
+                            </span>
+                          </button>
+                        </div>
+
+                        {/* Live Next 3 Approaching Units ETA Strip (Always Visible in Compact Sheet) */}
+                        {nextThreeArrivals.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setSheetExpanded((prev) => !prev)}
+                            className="w-full grid grid-cols-3 gap-1.5 text-left"
+                          >
+                            {nextThreeArrivals.map((arr, idx) => {
+                              const isMetro =
+                                arr.unit.transportType === 'metro';
+                              const isMetrobus =
+                                arr.unit.transportType === 'metrobus';
+                              return (
+                                <div
+                                  key={arr.unit.id}
+                                  className={`rounded-xl px-2 py-1.5 border flex items-center justify-between gap-1 transition-colors ${
+                                    idx === 0
+                                      ? isMetro
+                                        ? 'bg-orange-500/10 border-orange-500/30'
+                                        : isMetrobus
+                                          ? 'bg-sky-500/10 border-sky-500/30'
+                                          : 'bg-emerald-500/10 border-emerald-500/30'
+                                      : 'bg-slate-50 dark:bg-white/[0.03] border-slate-200 dark:border-white/[0.07]'
+                                  }`}
+                                >
+                                  <div className="min-w-0 flex items-center gap-1">
+                                    {isMetro ? (
+                                      <TrainFront className="w-3 h-3 text-orange-500 shrink-0" />
+                                    ) : (
+                                      <Bus
+                                        className={`w-3 h-3 shrink-0 ${
+                                          isMetrobus
+                                            ? 'text-sky-500'
+                                            : 'text-emerald-500'
+                                        }`}
+                                      />
+                                    )}
+                                    <div className="min-w-0">
+                                      <p className="text-[10px] font-bold text-slate-800 dark:text-slate-100 truncate leading-tight">
+                                        {arr.unit.unitCode}
+                                      </p>
+                                      <p className="text-[9px] text-slate-500 dark:text-slate-400 flex items-center gap-0.5 leading-tight">
+                                        {arr.unit.direction === 1 ? (
+                                          <ArrowRight className="w-2.5 h-2.5 shrink-0" />
+                                        ) : (
+                                          <ArrowLeft className="w-2.5 h-2.5 shrink-0" />
+                                        )}
+                                        <span className="truncate">
+                                          {arr.isStoppedAtThisStop
+                                            ? 'Parada'
+                                            : formatDistanceMeters(
+                                                arr.distanceMeters
+                                              )}
+                                        </span>
+                                      </p>
+                                    </div>
+                                  </div>
+                                  <span
+                                    className={`font-mono-tabular text-[11px] font-extrabold shrink-0 ${
+                                      isMetro
+                                        ? 'text-orange-600 dark:text-orange-400'
+                                        : isMetrobus
+                                          ? 'text-sky-600 dark:text-sky-400'
+                                          : 'text-emerald-600 dark:text-emerald-400'
+                                    }`}
+                                  >
+                                    {arr.isStoppedAtThisStop
+                                      ? 'Aquí'
+                                      : arr.isArrivingNow
+                                        ? '<1m'
+                                        : `${arr.etaMinutes}m`}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </button>
+                        )}
+                      </div>
                     ) : (
                       <>
                         <button
@@ -1676,13 +2046,13 @@ export default function App() {
                   {sheetExpanded && (
                     <motion.div
                       key="sheet-expanded-body"
-                      initial={{height: 0, opacity: 0}}
-                      animate={{height: 'auto', opacity: 1}}
-                      exit={{height: 0, opacity: 0}}
-                      transition={{duration: 0.26, ease: EASE}}
-                      className="overflow-hidden border-t border-slate-200 dark:border-white/[0.06]"
+                      initial={{opacity: 0, y: 12}}
+                      animate={{opacity: 1, y: 0}}
+                      exit={{opacity: 0, y: 8}}
+                      transition={{duration: 0.24, ease: EASE}}
+                      className="flex-1 min-h-0 flex flex-col overflow-hidden border-t border-slate-200 dark:border-white/[0.06]"
                     >
-                      <div className="sheet-scroll max-h-[58vh] overflow-y-auto px-4 py-4 overscroll-contain">
+                      <div className="sheet-scroll flex-1 min-h-0 overflow-y-auto px-4 py-4 pb-8 overscroll-contain">
                         {isDriver ? (
                           <DriverControlsSheet
                             driverUnit={driverUnit}
@@ -1698,6 +2068,7 @@ export default function App() {
                             onToggleRouteActive={handleToggleDriverRoute}
                             onChangeOccupancy={handleChangeDriverOccupancy}
                             onFocusStop={(stop) => {
+                              setSheetExpanded(false);
                               setFocusTarget({
                                 lat: stop.lat,
                                 lng: stop.lng,
@@ -1721,6 +2092,14 @@ export default function App() {
                                 (m) => m.stopId === originStop.id
                               ) ?? null
                             }
+                            transportFilter={transportFilter}
+                            routeFilter={routeFilter}
+                            isMapPinMode={isMapPinMode}
+                            onToggleMapPinMode={() => {
+                              setSheetExpanded(false);
+                              setIsMapPinMode((prev) => !prev);
+                            }}
+                            onEnableLiveGps={handleEnableLiveGps}
                             onSelectDestinationStop={(stop) => {
                               setDestinationStopId(stop.id);
                               setFocusTarget({
@@ -1731,12 +2110,7 @@ export default function App() {
                               });
                             }}
                             onSelectStop={(stop) => {
-                              setFocusTarget({
-                                lat: stop.lat,
-                                lng: stop.lng,
-                                zoom: 16,
-                                ts: Date.now(),
-                              });
+                              handleSelectCurrentStop(stop);
                             }}
                             onCheckInClick={() => void handleCheckInClick()}
                             onOpenQrScanner={() => setIsQrScannerOpen(true)}

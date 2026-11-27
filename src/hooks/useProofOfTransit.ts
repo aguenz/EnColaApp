@@ -1,4 +1,5 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {INITIAL_STOPS} from '../lib/caracasData';
 import {haversineDistanceMeters} from '../lib/geo';
 import {supabase} from '../lib/supabase';
 import type {
@@ -23,7 +24,7 @@ interface UseProofOfTransitParams {
 
 export interface ProofOfTransitState {
   userCoords: Coordinates;
-  gpsMode: 'demo' | 'live';
+  gpsMode: 'demo' | 'manual' | 'live';
   currentSpeedKmh: number;
   nearestStop: TransitStop;
   distanceToNearestStopM: number;
@@ -33,6 +34,10 @@ export interface ProofOfTransitState {
   isSimulatingBoarding: boolean;
   gpsError: string | null;
   simulateAtStop: (stop: TransitStop) => void;
+  setManualUserCoords: (coords: Coordinates) => {
+    nearestStop: TransitStop;
+    distanceMeters: number;
+  };
   enableLiveGps: () => void;
   submitQueueCheckIn: (stop?: TransitStop) => Promise<{ok: boolean; message: string}>;
   simulateBoardingAt25Kmh: () => void;
@@ -51,7 +56,7 @@ export function useProofOfTransit({
     lat: 10.49072,
     lng: -66.86882,
   });
-  const [gpsMode, setGpsMode] = useState<'demo' | 'live'>('demo');
+  const [gpsMode, setGpsMode] = useState<'demo' | 'manual' | 'live'>('demo');
   const [currentSpeedKmh, setCurrentSpeedKmh] = useState<number>(0);
   const [pendingReport, setPendingReport] = useState<PendingQueueReport | null>(
     null
@@ -65,7 +70,8 @@ export function useProofOfTransit({
 
   // Compute nearest stop using Haversine formula
   const {nearestStop, distanceToNearestStopM} = useMemo(() => {
-    let bestStop = stops[0];
+    const fallbackStop = stops[0] ?? INITIAL_STOPS[0]!;
+    let bestStop: TransitStop = fallbackStop;
     let bestDist = Number.POSITIVE_INFINITY;
     for (const stop of stops) {
       const dist = haversineDistanceMeters(userCoords, {
@@ -79,7 +85,9 @@ export function useProofOfTransit({
     }
     return {
       nearestStop: bestStop,
-      distanceToNearestStopM: Math.round(bestDist),
+      distanceToNearestStopM: Number.isFinite(bestDist)
+        ? Math.round(bestDist)
+        : 0,
     };
   }, [stops, userCoords]);
 
@@ -180,10 +188,47 @@ export function useProofOfTransit({
     });
   }, []);
 
+  const setManualUserCoords = useCallback(
+    (coords: Coordinates) => {
+      if (watchIdRef.current !== null && 'geolocation' in navigator) {
+        navigator.geolocation.clearWatch(watchIdRef.current);
+        watchIdRef.current = null;
+      }
+      setGpsMode('manual');
+      setGpsError(null);
+      setCurrentSpeedKmh(0);
+      setUserCoords(coords);
+
+      const fallbackStop = stops[0] ?? INITIAL_STOPS[0]!;
+      let bestStop: TransitStop = fallbackStop;
+      let bestDist = Number.POSITIVE_INFINITY;
+      for (const stop of stops) {
+        const dist = haversineDistanceMeters(coords, {
+          lat: stop.lat,
+          lng: stop.lng,
+        });
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestStop = stop;
+        }
+      }
+
+      return {
+        nearestStop: bestStop,
+        distanceMeters: Number.isFinite(bestDist) ? Math.round(bestDist) : 0,
+      };
+    },
+    [stops]
+  );
+
   const enableLiveGps = useCallback(() => {
     if (!('geolocation' in navigator)) {
       setGpsError('Tu navegador no soporta GPS en vivo. Usando GPS Demo.');
       return;
+    }
+    if (watchIdRef.current !== null) {
+      navigator.geolocation.clearWatch(watchIdRef.current);
+      watchIdRef.current = null;
     }
     setGpsMode('live');
     setGpsError(null);
@@ -357,6 +402,7 @@ export function useProofOfTransit({
     isSimulatingBoarding,
     gpsError,
     simulateAtStop,
+    setManualUserCoords,
     enableLiveGps,
     submitQueueCheckIn,
     simulateBoardingAt25Kmh,

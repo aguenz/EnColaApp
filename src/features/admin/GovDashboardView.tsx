@@ -230,6 +230,8 @@ const KpiSparkline: React.FC<{
     .join(' ');
   const areaPath = `${linePath} L ${width} ${height} L 0 ${height} Z`;
 
+  const lastCoord = coords[coords.length - 1];
+
   return (
     <svg
       width={width}
@@ -262,10 +264,10 @@ const KpiSparkline: React.FC<{
         animate={{pathLength: 1, opacity: 1}}
         transition={{duration: 0.75, ease: EASE}}
       />
-      {coords.length > 0 && (
+      {lastCoord && (
         <motion.circle
-          cx={coords[coords.length - 1].x}
-          cy={coords[coords.length - 1].y}
+          cx={lastCoord.x}
+          cy={lastCoord.y}
           r="2.6"
           fill={color}
           initial={{scale: 0}}
@@ -330,7 +332,10 @@ export const GovDashboardView: React.FC<GovDashboardViewProps> = ({
         incidents: camOpenInc,
         readinessPct: Math.max(
           72,
-          Math.min(99, Math.round((camActive / (camActive + camOpenInc)) * 100))
+          Math.min(
+            99,
+            Math.round((camActive / Math.max(1, camActive + camOpenInc)) * 100)
+          )
         ),
         headwayMin: Math.max(
           3.5,
@@ -350,7 +355,10 @@ export const GovDashboardView: React.FC<GovDashboardViewProps> = ({
         incidents: mbOpenInc,
         readinessPct: Math.max(
           70,
-          Math.min(99, Math.round((mbActive / (mbActive + mbOpenInc)) * 100))
+          Math.min(
+            99,
+            Math.round((mbActive / Math.max(1, mbActive + mbOpenInc)) * 100)
+          )
         ),
         headwayMin: Math.max(
           4.5,
@@ -559,7 +567,8 @@ export const GovDashboardView: React.FC<GovDashboardViewProps> = ({
     urgentRecurrenceCount,
   ]);
 
-  const selectedSlot = CORRIDOR_HOURLY_PROFILE[selectedSlotIdx];
+  const selectedSlot =
+    CORRIDOR_HOURLY_PROFILE[selectedSlotIdx] ?? CORRIDOR_HOURLY_PROFILE[0];
 
   return (
     <div className="relative h-full w-full overflow-y-auto sheet-scroll bg-[#F4F7FB] dark:bg-[#080C14] text-slate-900 dark:text-slate-100 transition-colors">
@@ -582,10 +591,10 @@ export const GovDashboardView: React.FC<GovDashboardViewProps> = ({
               Sala Situacional Multimodal · Inteligencia Vial Caracas
             </p>
             <h1 className="font-display text-xl sm:text-2xl lg:text-[26px] font-extrabold text-slate-900 dark:text-white tracking-[-0.025em] leading-tight">
-              Centro de Control · Corredor Av. Francisco de Miranda
+              Centro de Control · Movilidad Caracas
             </h1>
             <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 max-w-2xl">
-              Monitoreo integrado de Camioneticas, Metro de Caracas y Metrobús: afluencia, ahorro energético y salud de flota.
+              Monitoreo integrado de Camioneticas, Metro de Caracas y Metrobús en la red metropolitana (tramo activo: Plaza Venezuela – Petare).
             </p>
           </div>
 
@@ -739,7 +748,7 @@ export const GovDashboardView: React.FC<GovDashboardViewProps> = ({
             <p className="text-[11px] text-slate-600 dark:text-slate-400 truncate">
               Pico actual:{' '}
               <span className="text-slate-900 dark:text-white font-semibold">
-                {topSaturatedStop?.name}
+                {topSaturatedStop?.name ?? '—'}
               </span>
             </p>
           </motion.div>
@@ -1079,7 +1088,7 @@ export const GovDashboardView: React.FC<GovDashboardViewProps> = ({
                       </div>
                       <div className="h-2 w-full rounded-full bg-slate-100 dark:bg-white/[0.06] overflow-hidden">
                         <motion.div
-                          initial={{width: 0}}
+                          initial={{width: '0%'}}
                           animate={{width: `${pct}%`}}
                           transition={{
                             duration: 0.55,
@@ -1207,7 +1216,7 @@ export const GovDashboardView: React.FC<GovDashboardViewProps> = ({
                         </span>
                         <div className="relative z-10 w-full flex-1 flex items-end justify-center">
                           <motion.div
-                            initial={{height: 0}}
+                            initial={{height: '0%'}}
                             animate={{height: `${effectiveBarPct}%`}}
                             transition={{
                               duration: 0.55,
@@ -1517,27 +1526,24 @@ export const GovDashboardView: React.FC<GovDashboardViewProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200/80 dark:divide-white/[0.06] text-xs">
-                  <AnimatePresence initial={false}>
-                    {filteredIncidents.map((inc) => {
-                      const statusMeta = getStatusMeta(inc.status);
-                      const modeMeta = MODE_META[inc.transportType];
-                      const needsUrgentReview =
-                        inc.recurrenceCount >= 3 && inc.status !== 'atendido';
+                  {filteredIncidents.map((inc) => {
+                    const statusMeta = getStatusMeta(inc.status);
+                    const modeMeta = MODE_META[inc.transportType];
+                    const needsUrgentReview =
+                      inc.recurrenceCount >= 3 && inc.status !== 'atendido';
 
-                      return (
-                        <motion.tr
-                          key={inc.id}
-                          layout
-                          initial={{opacity: 0, y: 6}}
-                          animate={{opacity: 1, y: 0}}
-                          exit={{opacity: 0, y: -6}}
-                          transition={{duration: 0.24, ease: EASE}}
-                          className={`hover:bg-slate-50 dark:hover:bg-white/[0.03] transition-colors ${
-                            inc.isLiveDriverReport && inc.status !== 'atendido'
-                              ? 'bg-red-50/70 dark:bg-red-500/[0.04]'
-                              : ''
-                          }`}
-                        >
+                    return (
+                      <motion.tr
+                        key={inc.id}
+                        initial={{opacity: 0, y: 4}}
+                        animate={{opacity: 1, y: 0}}
+                        transition={{duration: 0.22, ease: EASE}}
+                        className={`hover:bg-slate-50 dark:hover:bg-white/[0.03] transition-colors ${
+                          inc.isLiveDriverReport && inc.status !== 'atendido'
+                            ? 'bg-red-50/70 dark:bg-red-500/[0.04]'
+                            : ''
+                        }`}
+                      >
                           <td className="py-3 px-4 sm:px-3 align-top">
                             <div className="flex items-center gap-2">
                               <span className="font-mono-tabular font-bold text-slate-900 dark:text-white">
@@ -1623,7 +1629,6 @@ export const GovDashboardView: React.FC<GovDashboardViewProps> = ({
                         </motion.tr>
                       );
                     })}
-                  </AnimatePresence>
                 </tbody>
               </table>
             </div>

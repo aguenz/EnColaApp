@@ -86,7 +86,7 @@ export const UnitQrScannerModal: React.FC<UnitQrScannerModalProps> = ({
           </p>
           <div className="grid grid-cols-3 gap-2">
             {units
-              .filter((u) => u.isActive)
+              .filter((u) => u.isActive && u.transportType !== 'metro')
               .slice(0, 3)
               .map((unit) => (
                 <button
@@ -98,7 +98,11 @@ export const UnitQrScannerModal: React.FC<UnitQrScannerModalProps> = ({
                 >
                   <span>{unit.unitCode}</span>
                   <span className="text-[10px] font-sans font-normal text-slate-500 dark:text-slate-400">
-                    {unit.transportType === 'metrobus' ? 'Metrobús' : 'Camioneta'}
+                    {unit.transportType === 'metrobus'
+                      ? 'Metrobús'
+                      : unit.transportType === 'metro'
+                        ? 'Metro'
+                        : 'Camioneta'}
                   </span>
                 </button>
               ))}

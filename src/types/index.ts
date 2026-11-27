@@ -48,6 +48,15 @@ export interface UserProfile {
   isDemo: boolean;
 }
 
+export type TransitRouteId =
+  | 'metro-l1'
+  | 'surface-miranda'
+  | 'surface-metrobus-221';
+
+export type MapTransportFilter = 'all' | 'metro' | 'superficial';
+
+export type MapRouteFilter = 'all' | TransitRouteId;
+
 export interface TransitStop {
   id: string;
   slug: string;
@@ -56,9 +65,12 @@ export interface TransitStop {
   lat: number;
   lng: number;
   transportTypes: TransportType[];
+  routeIds: TransitRouteId[];
+  directionLabel: string;
   waitingCount: number;
   metroStatus: MetroStatus;
   routeIndex: number; // Position along Av. Francisco de Miranda route
+  metroRouteIndex?: number; // Position along Metro Línea 1 route
 }
 
 export interface ActiveUnit {
@@ -66,16 +78,22 @@ export interface ActiveUnit {
   unitCode: string;
   plate: string;
   driverName: string;
+  routeId: TransitRouteId;
   routeName: string;
-  transportType: 'camioneta' | 'metrobus';
+  transportType: TransportType;
   lat: number;
   lng: number;
   speedKmh: number;
+  baseSpeedKmh?: number;
+  headingDeg?: number;
   occupancy: OccupancyStatus;
   isActive: boolean;
   outOfServiceReason?: string | null;
   direction: 1 | -1;
-  routeProgress: number; // 0..1 along polyline for fluid demo simulation
+  routeProgress: number; // 0..1 along route polyline for fluid telemetry simulation
+  dwellTicksRemaining?: number; // Brief station/stop dwell ticks when arriving at a stop
+  stoppedAtStopName?: string | null;
+  lastVisitedStopId?: string | null;
   isUserDriverUnit?: boolean;
   pagoMovil: {
     bank: string;
@@ -83,6 +101,16 @@ export interface ActiveUnit {
     idNumber: string;
     fareBs: number;
   };
+}
+
+export interface UnitArrivalEstimate {
+  unit: ActiveUnit;
+  distanceMeters: number;
+  etaSeconds: number;
+  etaMinutes: number;
+  isArrivingNow: boolean;
+  isStoppedAtThisStop: boolean;
+  directionText: string;
 }
 
 export interface RoadAlert {
