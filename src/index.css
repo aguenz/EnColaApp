@@ -1,0 +1,234 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-display: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-body: 'DM Sans', system-ui, -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    color-scheme: light;
+  }
+
+  .dark {
+    color-scheme: dark;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: #F4F7FB;
+    color: #0F172A;
+    font-family: var(--font-body);
+    overflow: hidden;
+    -webkit-tap-highlight-color: transparent;
+    transition: background-color 0.2s ease, color 0.2s ease;
+  }
+
+  .dark,
+  .dark body,
+  .dark #root {
+    background-color: #0C1017;
+    color: #F8FAFC;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+    text-wrap: balance;
+    letter-spacing: -0.02em;
+  }
+
+  .font-mono-tabular {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Soft Modern Surface Helpers — Light & Dark Paired */
+.surface-panel {
+  background-color: #FFFFFF;
+}
+
+.dark .surface-panel {
+  background-color: #0C1017;
+}
+
+.surface-elevated {
+  background-color: #FFFFFF;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  box-shadow: 0 2px 10px -4px rgba(15, 23, 42, 0.08);
+}
+
+.dark .surface-elevated {
+  background-color: #131924;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  box-shadow: none;
+}
+
+.map-control-btn {
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  box-shadow: 0 8px 24px -6px rgba(15, 23, 42, 0.18);
+}
+
+.dark .map-control-btn {
+  background: rgba(12, 16, 23, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 8px 24px -6px rgba(0, 0, 0, 0.55);
+}
+
+/* Google Maps InfoWindow Clean Light & Dark Styling */
+.gm-style .gm-style-iw-c {
+  background: #FFFFFF !important;
+  color: #0F172A !important;
+  border: 1px solid rgba(15, 23, 42, 0.1) !important;
+  border-radius: 18px !important;
+  padding: 0 !important;
+  box-shadow: 0 18px 40px -12px rgba(15, 23, 42, 0.28) !important;
+  overflow: hidden !important;
+}
+
+.dark .gm-style .gm-style-iw-c {
+  background: #131924 !important;
+  color: #F8FAFC !important;
+  border: 1px solid rgba(255, 255, 255, 0.1) !important;
+  box-shadow: 0 20px 44px -10px rgba(0, 0, 0, 0.72) !important;
+}
+
+.gm-style .gm-style-iw-d {
+  overflow: hidden !important;
+  padding: 0 !important;
+}
+
+.gm-style .gm-style-iw-tc::after {
+  background: #FFFFFF !important;
+}
+
+.dark .gm-style .gm-style-iw-tc::after {
+  background: #131924 !important;
+}
+
+.gm-style .gm-style-iw-chr {
+  position: absolute !important;
+  top: 6px !important;
+  right: 6px !important;
+  z-index: 30 !important;
+}
+
+.gm-style .gm-ui-hover-effect {
+  background: rgba(241, 245, 249, 0.92) !important;
+  border-radius: 9999px !important;
+  width: 28px !important;
+  height: 28px !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  opacity: 0.9 !important;
+}
+
+.dark .gm-style .gm-ui-hover-effect {
+  background: rgba(12, 16, 23, 0.82) !important;
+}
+
+.gm-style .gm-ui-hover-effect > span {
+  background-color: #0F172A !important;
+  margin: 0 !important;
+}
+
+.dark .gm-style .gm-ui-hover-effect > span {
+  background-color: #F8FAFC !important;
+}
+
+/* Gentle Radar Pulse for Live GPS Beacon */
+@keyframes radarPing {
+  0% {
+    transform: scale(0.75);
+    opacity: 0.65;
+  }
+  75% {
+    transform: scale(1.9);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.9);
+    opacity: 0;
+  }
+}
+
+.radar-ping-ring {
+  animation: radarPing 2.4s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.demand-pulse-ring {
+  animation: radarPing 2.2s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+/* Subtle Luminous Signal along Active Route Track */
+@keyframes routeSignal {
+  0% {
+    transform: translateX(-100%);
+    opacity: 0;
+  }
+  20% {
+    opacity: 1;
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(340%);
+    opacity: 0;
+  }
+}
+
+.route-signal-beam {
+  animation: routeSignal 2.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+/* Anti-Screenshot Holographic Shimmer for Active Merchant Ticket */
+@keyframes ticketShimmer {
+  0% {
+    transform: translateX(-130%) skewX(-20deg);
+  }
+  100% {
+    transform: translateX(240%) skewX(-20deg);
+  }
+}
+
+.ticket-shimmer-bar {
+  animation: ticketShimmer 2.6s linear infinite;
+}
+
+/* Scrollbars */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.sheet-scroll::-webkit-scrollbar {
+  width: 5px;
+}
+.sheet-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.sheet-scroll::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.32);
+  border-radius: 9999px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .radar-ping-ring,
+  .demand-pulse-ring,
+  .route-signal-beam,
+  .ticket-shimmer-bar {
+    animation: none !important;
+  }
+}
