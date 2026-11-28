@@ -1478,9 +1478,9 @@ export const CaracasTransitMap: React.FC<CaracasTransitMapProps> = ({
         </div>
       )}
 
-      {/* Bottom-Right Discrete Live GPS Telemetry Demo Control & Route Legend */}
+      {/* Live GPS Telemetry Demo Control & Route Legend */}
       {!backgroundOnly && (
-        <div className="absolute bottom-[168px] right-3.5 lg:bottom-4 lg:right-4 z-20 flex flex-col items-end gap-2 pointer-events-none">
+        <div className="absolute top-[154px] right-3.5 lg:top-auto lg:bottom-4 lg:right-4 z-20 flex flex-col items-end gap-2 pointer-events-none">
           {/* Compact Route Legend (Metro vs Superficial differentiation) */}
           <div className="hidden lg:flex pointer-events-auto map-control-btn rounded-xl px-2.5 py-1.5 items-center gap-3 text-[10.5px] font-medium text-slate-700 dark:text-slate-300">
             <span className="inline-flex items-center gap-1.5 whitespace-nowrap">

@@ -145,7 +145,7 @@ export default function App() {
   const [showSplash, setShowSplash] = useState<boolean>(true);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [activeTab, setActiveTab] = useState<PassengerTab>('route');
-  const [sheetExpanded, setSheetExpanded] = useState<boolean>(false);
+  const [sheetExpanded, setSheetExpanded] = useState<boolean>(true);
   const [isStopMenuOpen, setIsStopMenuOpen] = useState<boolean>(false);
   const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState<boolean>(false);
 
@@ -278,7 +278,7 @@ export default function App() {
           isDemo: false,
         });
         setActiveTab('route');
-        setSheetExpanded(false);
+        setSheetExpanded(true);
       } catch {
         // Silently degrade to local Demo Mode if Supabase is unreachable
       }
@@ -619,7 +619,7 @@ export default function App() {
     setDestinationStopId(destStop.id);
     proof.simulateAtStop(startStop);
     setActiveTab('route');
-    setSheetExpanded(false);
+    setSheetExpanded(true);
     setIsStopMenuOpen(false);
     setFocusTarget({
       lat: startStop.lat,
@@ -655,7 +655,7 @@ export default function App() {
       }))
     );
     setActiveTab('route');
-    setSheetExpanded(false);
+    setSheetExpanded(true);
     setIsStopMenuOpen(false);
     setFocusTarget({
       lat: startStop.lat,
@@ -732,7 +732,7 @@ export default function App() {
       );
     }
     setActiveTab('route');
-    setSheetExpanded(false);
+    setSheetExpanded(true);
     setIsStopMenuOpen(false);
     setFocusTarget({
       lat: startStop.lat,
@@ -804,6 +804,7 @@ export default function App() {
       };
     });
     setActiveTab((prev) => (prev === 'merchants' ? 'route' : prev));
+    setSheetExpanded(true);
     setIsStopMenuOpen(false);
     setFocusTarget({
       lat: originStop.lat,
@@ -829,6 +830,7 @@ export default function App() {
           : {}),
       };
     });
+    setSheetExpanded(true);
     setIsStopMenuOpen(false);
     setFocusTarget({
       lat: originStop.lat,
@@ -1787,22 +1789,14 @@ export default function App() {
             </div>
           )}
 
-          {/* COLLAPSIBLE BOTTOM SHEET (Compact by default so map breathes; expands to full height when opened) */}
+          {/* COLLAPSIBLE BOTTOM SHEET (Compact by default; expands cleanly to half screen when opened) */}
           {activeTab === 'route' && (
-            <div
-              className={`absolute inset-x-0 bottom-0 lg:left-4 lg:right-auto lg:w-[440px] z-30 pointer-events-none flex flex-col justify-end transition-[top,bottom] duration-300 ${
-                sheetExpanded
-                  ? 'top-0 lg:top-3.5 lg:bottom-3.5'
-                  : 'lg:bottom-4'
-              }`}
-            >
+            <div className="absolute inset-x-0 bottom-0 lg:left-4 lg:right-auto lg:bottom-4 lg:w-[440px] z-30 pointer-events-none flex flex-col justify-end">
               <motion.section
                 layout
-                transition={{type: 'spring', stiffness: 360, damping: 34}}
-                className={`pointer-events-auto bg-white/98 dark:bg-[#0C1017]/98 backdrop-blur-xl border-slate-200 dark:border-white/[0.1] shadow-[0_-12px_36px_rgba(15,23,42,0.14)] dark:shadow-[0_-12px_40px_rgba(0,0,0,0.55)] overflow-hidden flex flex-col ${
-                  sheetExpanded
-                    ? 'h-full border-t-0 lg:border rounded-none lg:rounded-3xl'
-                    : 'border-t lg:border rounded-t-3xl lg:rounded-3xl'
+                transition={{type: 'spring', stiffness: 380, damping: 36}}
+                className={`pointer-events-auto bg-white/98 dark:bg-[#0C1017]/98 backdrop-blur-xl border-t lg:border border-slate-200 dark:border-white/[0.1] rounded-t-3xl lg:rounded-3xl shadow-[0_-12px_36px_rgba(15,23,42,0.14)] dark:shadow-[0_-12px_40px_rgba(0,0,0,0.55)] overflow-hidden flex flex-col ${
+                  sheetExpanded ? 'h-[50vh] max-h-[50vh]' : ''
                 }`}
               >
                 {/* Compact Header Bar — Always Visible & Clickable to Expand/Collapse */}
@@ -1903,8 +1897,8 @@ export default function App() {
                           </button>
                         </div>
 
-                        {/* Live Next 3 Approaching Units ETA Strip (Always Visible in Compact Sheet) */}
-                        {nextThreeArrivals.length > 0 && (
+                        {/* Live Next 3 Approaching Units ETA Strip (Visible when Compact; expanded view shows full arrival cards) */}
+                        {!sheetExpanded && nextThreeArrivals.length > 0 && (
                           <button
                             type="button"
                             onClick={() => setSheetExpanded((prev) => !prev)}
